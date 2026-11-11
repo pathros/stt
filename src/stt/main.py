@@ -13,18 +13,12 @@ def main():
     )
 
     parser.add_argument(
-        "source",
-        nargs="?",
+        "sources",
+        nargs="*",
         help=(
-            "Archivo local, URL de YouTube, 'youtube', 'podcast', "
-            "'voces' o vacío para el menú"
+            "Archivo local, una o varias URLs de YouTube, 'youtube', "
+            "'podcast', 'voces' o vacío para el menú"
         ),
-    )
-
-    parser.add_argument(
-        "url",
-        nargs="?",
-        help="URL de YouTube (cuando source es 'youtube')",
     )
 
     parser.add_argument(
@@ -144,23 +138,16 @@ def main():
         help="Con «configurar»: Word, Descargas y modelo según la memoria, sin preguntas",
     )
 
+    parser.add_argument(
+        "--separate",
+        action="store_true",
+        help=(
+            "YouTube: un archivo por video. Sin esta opción, varias URLs "
+            "o una playlist se guardan en un mismo archivo"
+        ),
+    )
+
     args = parser.parse_args()
-
-    if args.source in {"configurar", "setup"}:
-
-        from stt.setup_wizard import run_setup
-
-        run_setup(auto=args.auto)
-
-        return
-
-    if args.source == "voces":
-
-        from stt.diarize import run_voices
-
-        run_voices()
-
-        return
 
     if args.names and args.speakers is None:
 
@@ -204,12 +191,46 @@ def main():
 
         timestamps = False
 
+    sources = args.sources
+
     # Híbrido: sin argumentos -> menú guiado; con argumentos -> directo.
-    if args.source is None:
+    if not sources:
 
-        run_menu(cfg)
+        run_menu(cfg, separate=args.separate)
 
-    elif args.source == "podcast":
+        return
+
+    head, *rest = sources
+
+    if head in {"configurar", "setup"}:
+
+        if rest:
+
+            parser.error("«configurar» no admite otros argumentos.")
+
+        from stt.setup_wizard import run_setup
+
+        run_setup(auto=args.auto)
+
+        return
+
+    if head == "voces":
+
+        if rest:
+
+            parser.error("«voces» no admite otros argumentos.")
+
+        from stt.diarize import run_voices
+
+        run_voices()
+
+        return
+
+    if head == "podcast":
+
+        if args.separate:
+
+            parser.error("--separate solo aplica a YouTube.")
 
         audio_format = formats[0] if formats else None
 
@@ -220,13 +241,34 @@ def main():
                 "--speakers no aplica."
             )
 
-        handle_podcast(cfg, args.url, audio_format=audio_format, rate=args.rate)
+        if len(rest) > 1:
 
-    elif args.source == "youtube":
+            parser.error("El podcast admite un solo guion.")
+
+        handle_podcast(
+            cfg,
+            rest[0] if rest else None,
+            audio_format=audio_format,
+            rate=args.rate,
+        )
+
+        return
+
+    if head == "youtube" or _is_youtube_url(head):
+
+        urls = rest if head == "youtube" else sources
+
+        if any(not _is_youtube_url(item) for item in urls):
+
+            parser.error(
+                "Esas rutas tienen que ser URLs de YouTube. "
+                "Varias se escriben en un mismo archivo; "
+                "--separate deja un archivo por video."
+            )
 
         handle_youtube(
             cfg,
-            args.url,
+            urls or None,
             formats=formats,
             timestamps=timestamps,
             use_whisper=args.whisper,
@@ -235,34 +277,31 @@ def main():
             cookies_file=args.cookies,
             speakers=args.speakers,
             names=args.names,
+            separate=args.separate,
         )
 
-    elif _is_youtube_url(args.source):
+        return
 
-        handle_youtube(
-            cfg,
-            args.source,
-            formats=formats,
-            timestamps=timestamps,
-            use_whisper=args.whisper,
-            most_rated_comments=args.with_most_rated_comments,
-            cookies_from_browser=args.cookies_from_browser,
-            cookies_file=args.cookies,
-            speakers=args.speakers,
-            names=args.names,
+    if args.separate:
+
+        parser.error("--separate solo aplica a YouTube.")
+
+    if rest:
+
+        parser.error(
+            "Solo se admite un archivo local. "
+            "Para YouTube puedes pasar varias URLs."
         )
 
-    else:
-
-        handle_local(
-            cfg,
-            args.source,
-            formats=formats,
-            timestamps=timestamps,
-            minutes=args.minutes,
-            speakers=args.speakers,
-            names=args.names,
-        )
+    handle_local(
+        cfg,
+        head,
+        formats=formats,
+        timestamps=timestamps,
+        minutes=args.minutes,
+        speakers=args.speakers,
+        names=args.names,
+    )
 
 
 def _is_youtube_url(text: str) -> bool:

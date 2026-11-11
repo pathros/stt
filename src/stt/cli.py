@@ -6,7 +6,13 @@ from rich.prompt import Prompt
 
 from stt.config import Config, save_config
 from stt.utils import detect_audio, expand_path, safe_filename, human_duration
-from stt.segment import write_many, SUPPORTED_FORMATS
+from stt.segment import (
+    SUPPORTED_FORMATS,
+    Segment,
+    TranscriptPart,
+    write_many,
+    write_many_parts,
+)
 from stt.youtube import (
     parse_youtube_url,
     get_video_info,
@@ -15,7 +21,10 @@ from stt.youtube import (
     fetch_top_comments,
     write_comments,
     download_audio,
+    is_rate_limited,
+    pause_between_youtube_requests,
     DownloadCancelled,
+    YouTubeThrottled,
     VideoRef,
 )
 from stt.formatter import (
@@ -152,7 +161,7 @@ def _speaker_plan(count: int | None, names: list[str]):
     )
 
 
-def run_menu(cfg: Config) -> None:
+def run_menu(cfg: Config, *, separate: bool = False) -> None:
     """Modo guiado: muestra el menú y despacha la opción elegida."""
 
     banner()
@@ -177,7 +186,7 @@ def run_menu(cfg: Config) -> None:
 
         elif choice == "2":
 
-            handle_youtube(cfg)
+            handle_youtube(cfg, separate=separate)
 
         elif choice == "3":
 
@@ -306,7 +315,8 @@ def _run_whisper(
     title: str,
     minutes: float | None = None,
     diarize_plan=None,
-) -> None:
+    write: bool = True,
+) -> list[Segment] | None:
     """Transcribe un archivo de audio con faster-whisper y escribe la salida."""
 
     from stt.transcriber import transcribe
@@ -414,20 +424,24 @@ def _run_whisper(
 
             warn(note)
 
-    paths = write_many(
-        segments,
-        cfg.output,
-        stem,
-        formats,
-        timestamps=timestamps,
-        title=title,
-    )
+    if write:
 
-    print()
+        paths = write_many(
+            segments,
+            cfg.output,
+            stem,
+            formats,
+            timestamps=timestamps,
+            title=title,
+        )
 
-    for p in paths:
+        print()
 
-        info(f"Guardado → {p}")
+        for p in paths:
+
+            info(f"Guardado → {p}")
+
+    return segments
 
 
 def _caption_languages(cfg: Config) -> list[str]:
@@ -448,34 +462,139 @@ def _caption_languages(cfg: Config) -> list[str]:
     return langs
 
 
-def _resolve_videos(url: str) -> list[VideoRef]:
-    """Determina qué video(s) transcribir según la URL."""
+def _resolve_url(url: str) -> tuple[list[VideoRef], str | None]:
+    """Videos de una URL y, si es playlist, el título de la lista."""
+
+    import sys
 
     parsed = parse_youtube_url(url)
 
     if parsed.playlist_id and parsed.video_id:
 
-        choice = Prompt.ask(
-            "El enlace tiene un video y una playlist. ¿Qué transcribo?",
-            choices=["v", "p"],
-            default="v",
-        )
+        if sys.stdin.isatty():
+
+            choice = Prompt.ask(
+                "El enlace tiene un video y una playlist. ¿Qué transcribo?",
+                choices=["v", "p"],
+                default="v",
+            )
+
+        else:
+
+            choice = "v"
 
         if choice == "p":
 
-            return list_playlist(parsed.playlist_id)
+            title, videos = list_playlist(parsed.playlist_id)
 
-        return [get_video_info(parsed.video_id)]
+            return videos, title
+
+        return [get_video_info(parsed.video_id)], None
 
     if parsed.playlist_id:
 
-        return list_playlist(parsed.playlist_id)
+        title, videos = list_playlist(parsed.playlist_id)
+
+        return videos, title
 
     if parsed.video_id:
 
-        return [get_video_info(parsed.video_id)]
+        return [get_video_info(parsed.video_id)], None
 
-    return [get_video_info(url)]
+    return [get_video_info(url)], None
+
+
+def _gather_videos(urls: list[str]) -> tuple[list[VideoRef], str | None]:
+    """Junta las URLs en orden, sin repetir un video.
+
+    El título sugerido es el de la playlist cuando toda la tanda sale de
+    una sola lista; si no, el primer video y cuántos más hay.
+    """
+
+    videos: list[VideoRef] = []
+
+    seen: set[str] = set()
+
+    playlist_title: str | None = None
+
+    playlist_sources = 0
+
+    loose_videos = 0
+
+    for index, url in enumerate(urls):
+
+        if index:
+
+            pause_between_youtube_requests()
+
+        try:
+
+            batch, title = _resolve_url(url)
+
+        except YouTubeThrottled as exc:
+
+            error(str(exc))
+
+            warn("No leo más enlaces. Sigo con los que ya se abrieron.")
+
+            break
+
+        except Exception as exc:  # noqa: BLE001
+
+            error(f"No se pudo leer la URL: {exc}")
+
+            continue
+
+        if title:
+
+            playlist_sources += 1
+
+            playlist_title = title
+
+        else:
+
+            loose_videos += len(batch)
+
+        for video in batch:
+
+            if video.id in seen:
+
+                continue
+
+            seen.add(video.id)
+
+            videos.append(video)
+
+    if playlist_sources == 1 and loose_videos == 0 and playlist_title:
+
+        suggested = playlist_title
+
+    elif len(videos) > 1:
+
+        suffix = f" y {len(videos) - 1} más"
+
+        base = videos[0].title.strip() or "Transcripción"
+
+        if len(base) + len(suffix) > 110:
+
+            base = base[: 110 - len(suffix)].rstrip()
+
+        suggested = base + suffix
+
+    elif videos:
+
+        suggested = videos[0].title
+
+    else:
+
+        suggested = None
+
+    return videos, suggested
+
+
+def _split_youtube_urls(text: str) -> list[str]:
+
+    return [part for part in text.split() if part]
 
 
 def _whisper_youtube(
@@ -486,7 +605,8 @@ def _whisper_youtube(
     cookies_from_browser: str | None = None,
     cookies_file: str | None = None,
     diarize_plan=None,
-) -> None:
+    write: bool = True,
+) -> list[Segment] | None:
     """Descarga el audio del video y lo transcribe con faster-whisper."""
 
     import shutil
@@ -515,9 +635,20 @@ def _whisper_youtube(
 
             warn("Descarga cancelada.")
 
-            return
+            return None
+
+        except YouTubeThrottled:
+
+            raise
 
         except Exception as exc:  # noqa: BLE001
+
+            if is_rate_limited(exc):
+
+                raise YouTubeThrottled(
+                    "YouTube rechazó la descarga: demasiadas peticiones. "
+                    "Paro la tanda. Espera unos minutos antes de continuar."
+                ) from exc
 
             msg = str(exc)
 
@@ -553,7 +684,7 @@ def _whisper_youtube(
 
             raise
 
-        _run_whisper(
+        return _run_whisper(
             cfg,
             audio,
             formats,
@@ -561,6 +692,7 @@ def _whisper_youtube(
             stem=safe_filename(video.title),
             title=video.title,
             diarize_plan=diarize_plan,
+            write=write,
         )
 
     finally:
@@ -609,8 +741,13 @@ def _process_video(
     cookies_from_browser: str | None = None,
     cookies_file: str | None = None,
     diarize_plan=None,
-) -> None:
-    """Transcribe un video: captions primero, Whisper como respaldo (o forzado)."""
+    write: bool = True,
+) -> list[Segment] | None:
+    """Transcribe un video: captions primero, Whisper como respaldo (o forzado).
+
+    Con ``write=False`` no guarda el archivo de este video: devuelve el
+    texto para unirlo con los demás.
+    """
 
     console.print(f"[cyan]▶[/cyan] {video.title}")
 
@@ -619,6 +756,8 @@ def _process_video(
         warn("Para separar voces se transcribe el audio. No se usan los captions.")
 
         use_whisper = True
+
+    segments: list[Segment] | None = None
 
     if not use_whisper:
 
@@ -630,45 +769,52 @@ def _process_video(
 
             origen = "auto-generados" if generated else "manuales"
 
-            paths = write_many(
-                segments,
-                cfg.output,
-                safe_filename(video.title),
-                formats,
-                timestamps=timestamps,
-                title=video.title,
-            )
+            if write:
 
-            for p in paths:
+                paths = write_many(
+                    segments,
+                    cfg.output,
+                    safe_filename(video.title),
+                    formats,
+                    timestamps=timestamps,
+                    title=video.title,
+                )
 
-                info(f"Captions {origen} ({lang}) → {p}")
+                for p in paths:
 
-            if most_rated_comments is not None:
+                    info(f"Captions {origen} ({lang}) → {p}")
 
-                _save_top_comments(cfg, video, most_rated_comments)
+            else:
 
-            return
+                info(f"Captions {origen} ({lang})")
 
-        warn("Sin captions disponibles; usando Whisper como respaldo…")
+        else:
 
-    _whisper_youtube(
-        cfg,
-        video,
-        formats,
-        timestamps,
-        cookies_from_browser=cookies_from_browser,
-        cookies_file=cookies_file,
-        diarize_plan=diarize_plan,
-    )
+            warn("Sin captions disponibles; usando Whisper como respaldo…")
+
+    if segments is None:
+
+        segments = _whisper_youtube(
+            cfg,
+            video,
+            formats,
+            timestamps,
+            cookies_from_browser=cookies_from_browser,
+            cookies_file=cookies_file,
+            diarize_plan=diarize_plan,
+            write=write,
+        )
 
     if most_rated_comments is not None:
 
         _save_top_comments(cfg, video, most_rated_comments)
 
+    return segments
+
 
 def handle_youtube(
     cfg: Config,
-    url: str | None = None,
+    url: str | list[str] | None = None,
     formats: list[str] | None = None,
     timestamps: bool | None = None,
     use_whisper: bool = False,
@@ -677,8 +823,13 @@ def handle_youtube(
     cookies_file: str | None = None,
     speakers: int | None = None,
     names: str | None = None,
+    separate: bool = False,
 ) -> None:
-    """Ingesta desde una URL de YouTube (video o playlist)."""
+    """Ingesta desde una o varias URLs de YouTube (video o playlist).
+
+    Varios videos o una playlist se guardan en un mismo archivo, salvo
+    que ``separate`` pida un archivo por video.
+    """
 
     section("YouTube")
 
@@ -686,23 +837,27 @@ def handle_youtube(
 
     if url is None:
 
-        url = Prompt.ask("YouTube URL").strip()
+        raw = Prompt.ask(
+            "YouTube URL (varias separadas por espacio)"
+        ).strip()
 
-    if not url:
+        urls = _split_youtube_urls(raw)
+
+    elif isinstance(url, str):
+
+        urls = _split_youtube_urls(url)
+
+    else:
+
+        urls = [item.strip() for item in url if item and item.strip()]
+
+    if not urls:
 
         error("No se proporcionó una URL.")
 
         return
 
-    try:
-
-        videos = _resolve_videos(url)
-
-    except Exception as exc:  # noqa: BLE001
-
-        error(f"No se pudo leer la URL: {exc}")
-
-        return
+    videos, suggested_title = _gather_videos(urls)
 
     if not videos:
 
@@ -744,6 +899,32 @@ def handle_youtube(
 
     info(f"{len(videos)} video(s) a procesar.")
 
+    one_file = len(videos) > 1 and not separate
+
+    if len(videos) > 1 and from_menu and not separate:
+
+        one_file = Prompt.ask(
+            "Varios videos. ¿Un mismo archivo o uno por video?",
+            choices=["mismo", "separado"],
+            default="mismo",
+        ) == "mismo"
+
+    if len(videos) > 1:
+
+        if one_file:
+
+            note = "Se guardarán en un mismo archivo."
+
+            if not from_menu:
+
+                note += " Para uno por video: --separate."
+
+            info(note)
+
+        else:
+
+            info("Se guardará un archivo por video.")
+
     if use_whisper:
 
         warn("Modo Whisper forzado: se ignoran los captions de YouTube.")
@@ -775,11 +956,17 @@ def handle_youtube(
 
     print()
 
-    for video in videos:
+    parts: list[TranscriptPart] = []
+
+    for index, video in enumerate(videos):
+
+        if index:
+
+            pause_between_youtube_requests()
 
         try:
 
-            _process_video(
+            segments = _process_video(
                 cfg,
                 video,
                 languages,
@@ -790,11 +977,68 @@ def handle_youtube(
                 cookies_from_browser=cookies_from_browser,
                 cookies_file=cookies_file,
                 diarize_plan=plan,
+                write=not one_file,
             )
+
+        except YouTubeThrottled as exc:
+
+            error(str(exc))
+
+            warn(
+                "No sigo con los videos que faltan. "
+                "Lo que ya se transcribió se conserva."
+            )
+
+            break
 
         except Exception as exc:  # noqa: BLE001
 
             error(f"Error con «{video.title}»: {exc}")
+
+            continue
+
+        if not one_file or not segments:
+
+            if one_file and not segments:
+
+                warn(f"Sin texto para «{video.title}»; no entra en el archivo.")
+
+            continue
+
+        parts.append(
+            TranscriptPart(
+                title=f"{len(parts) + 1}. {video.title}",
+                segments=segments,
+                url=video.url,
+            )
+        )
+
+    if not one_file:
+
+        return
+
+    if not parts:
+
+        error("No quedó texto para guardar.")
+
+        return
+
+    title = suggested_title or "Transcripción"
+
+    paths = write_many_parts(
+        parts,
+        cfg.output,
+        safe_filename(title),
+        formats,
+        timestamps=bool(timestamps),
+        title=title,
+    )
+
+    print()
+
+    for path in paths:
+
+        info(f"Guardado → {path}")
 
 
 def _apply_voice(script, label: str, voice: str) -> None:

@@ -9,6 +9,120 @@ from stt.segment import Segment
 
 DEFAULT_MOST_RATED_COMMENTS = 10
 
+# Entre un video y el siguiente. YouTube responde 429 si las peticiones van pegadas.
+BATCH_PAUSE_SECONDS = 5.0
+
+# Tras "too many requests": esperar y reintentar. Si insiste, se detiene la tanda.
+THROTTLE_BACKOFF_SECONDS = (30, 60, 120)
+
+
+class YouTubeThrottled(Exception):
+    """YouTube pidió parar: demasiadas peticiones seguidas."""
+
+
+def is_rate_limited(exc: BaseException) -> bool:
+    """True si el fallo es un 429 o un bloqueo por exceso de peticiones."""
+
+    if isinstance(exc, YouTubeThrottled):
+
+        return True
+
+    if type(exc).__name__ in {"RequestBlocked", "IpBlocked"}:
+
+        return True
+
+    text = " ".join(str(exc).lower().split())
+
+    return (
+        "too many requests" in text
+        or "http error 429" in text
+        or "status code is 429" in text
+        or "rate limit" in text
+    )
+
+
+def _is_ip_block(exc: BaseException) -> bool:
+    """Bloqueo de IP: reintentar enseguida lo empeora."""
+
+    if type(exc).__name__ in {"RequestBlocked", "IpBlocked"}:
+
+        return True
+
+    return "blocking requests from your ip" in str(exc).lower()
+
+
+def pause_between_youtube_requests() -> None:
+    """Deja pasar unos segundos entre videos o URLs de la misma tanda."""
+
+    import random
+    import time
+
+    from stt.formatter import console
+
+    delay = BATCH_PAUSE_SECONDS + random.uniform(0, 2)
+
+    console.print(
+        f"[dim]Pausa de {round(delay)}s para no saturar YouTube…[/dim]"
+    )
+
+    time.sleep(delay)
+
+
+def call_youtube(action, what: str):
+    """Ejecuta ``action``. Ante un 429 espera y reintenta; si insiste, para.
+
+    Un bloqueo de IP no se reintenta: más peticiones lo alargan.
+    """
+
+    import time
+
+    from stt.formatter import warn
+
+    last: BaseException | None = None
+
+    attempts = len(THROTTLE_BACKOFF_SECONDS) + 1
+
+    for attempt in range(attempts):
+
+        if attempt:
+
+            wait = THROTTLE_BACKOFF_SECONDS[attempt - 1]
+
+            warn(
+                f"YouTube respondió demasiadas peticiones al {what}. "
+                f"Espero {wait}s y reintento ({attempt}/{attempts - 1})…"
+            )
+
+            time.sleep(wait)
+
+        try:
+
+            return action()
+
+        except YouTubeThrottled:
+
+            raise
+
+        except Exception as exc:
+
+            if not is_rate_limited(exc):
+
+                raise
+
+            if _is_ip_block(exc):
+
+                raise YouTubeThrottled(
+                    "YouTube está bloqueando las peticiones desde esta red. "
+                    "Paro aquí para no empeorarlo. Espera unos minutos y reintenta."
+                ) from exc
+
+            last = exc
+
+    raise YouTubeThrottled(
+        "YouTube sigue respondiendo demasiadas peticiones. "
+        "Paro la tanda. Espera unos minutos antes de continuar."
+    ) from last
+
 
 @dataclass(slots=True)
 class VideoRef:
@@ -158,19 +272,26 @@ def get_video_info(url_or_id: str) -> VideoRef:
 
     opts = {"quiet": True, "no_warnings": True, "skip_download": True}
 
-    with YoutubeDL(opts) as ydl:
+    def _read() -> VideoRef:
 
-        info = ydl.extract_info(url, download=False)
+        with YoutubeDL(opts) as ydl:
 
-    return VideoRef(
-        id=info["id"],
-        title=info.get("title", info["id"]),
-        url=watch_url(info["id"]),
-    )
+            info = ydl.extract_info(url, download=False)
+
+        return VideoRef(
+            id=info["id"],
+            title=info.get("title", info["id"]),
+            url=watch_url(info["id"]),
+        )
+
+    return call_youtube(_read, "leer el video")
 
 
-def list_playlist(playlist_id: str) -> list[VideoRef]:
-    """Enumera los videos de una playlist (rápido, sin descargar)."""
+def list_playlist(playlist_id: str) -> tuple[str, list[VideoRef]]:
+    """Enumera los videos de una playlist (rápido, sin descargar).
+
+    Devuelve el título de la lista y los videos, en el orden de YouTube.
+    """
 
     from yt_dlp import YoutubeDL
 
@@ -183,9 +304,13 @@ def list_playlist(playlist_id: str) -> list[VideoRef]:
         "extract_flat": "in_playlist",
     }
 
-    with YoutubeDL(opts) as ydl:
+    def _read():
 
-        info = ydl.extract_info(url, download=False)
+        with YoutubeDL(opts) as ydl:
+
+            return ydl.extract_info(url, download=False)
+
+    info = call_youtube(_read, "leer la playlist")
 
     videos: list[VideoRef] = []
 
@@ -209,17 +334,16 @@ def list_playlist(playlist_id: str) -> list[VideoRef]:
             )
         )
 
-    return videos
+    title = (info.get("title") or "").strip() or playlist_id
+
+    return title, videos
 
 
-def fetch_captions(
+def _read_captions(
     video_id: str,
     languages: list[str],
 ) -> tuple[list[Segment], str, bool] | None:
-    """Extrae los captions ya existentes del video (el botón "Mostrar transcripción").
-
-    Devuelve (segmentos, idioma, es_autogenerado) o None si no hay captions.
-    """
+    """Una lectura de captions. El 429 se propaga para que se reintente arriba."""
 
     from youtube_transcript_api import (
         YouTubeTranscriptApi,
@@ -233,7 +357,11 @@ def fetch_captions(
 
         listing = api.list(video_id)
 
-    except YouTubeTranscriptApiException:
+    except YouTubeTranscriptApiException as exc:
+
+        if is_rate_limited(exc):
+
+            raise
 
         return None
 
@@ -253,7 +381,11 @@ def fetch_captions(
 
         raw = transcript.fetch().to_raw_data()
 
-    except YouTubeTranscriptApiException:
+    except YouTubeTranscriptApiException as exc:
+
+        if is_rate_limited(exc):
+
+            raise
 
         return None
 
@@ -267,6 +399,22 @@ def fetch_captions(
     ]
 
     return segments, transcript.language_code, transcript.is_generated
+
+
+def fetch_captions(
+    video_id: str,
+    languages: list[str],
+) -> tuple[list[Segment], str, bool] | None:
+    """Extrae los captions ya existentes del video (el botón "Mostrar transcripción").
+
+    Devuelve (segmentos, idioma, es_autogenerado) o None si no hay captions.
+    Si YouTube pide espera, reintenta y, si insiste, lanza ``YouTubeThrottled``.
+    """
+
+    return call_youtube(
+        lambda: _read_captions(video_id, languages),
+        "leer los captions",
+    )
 
 
 class DownloadCancelled(Exception):
@@ -401,11 +549,19 @@ def fetch_top_comments(
         },
     }
 
-    try:
+    def _read():
 
         with YoutubeDL(opts) as ydl:
 
-            info = ydl.extract_info(watch_url(video_id), download=False)
+            return ydl.extract_info(watch_url(video_id), download=False)
+
+    try:
+
+        info = call_youtube(_read, "leer los comentarios")
+
+    except YouTubeThrottled:
+
+        raise
 
     except Exception:  # noqa: BLE001
 

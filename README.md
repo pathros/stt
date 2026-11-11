@@ -128,22 +128,30 @@ stt ~/Music/track.wav -l auto --no-vad
 stt ~/Music/track.wav -l uk --no-vad -f txt,srt -t
 ```
 
-### YouTube (video o playlist)
+### YouTube (video, varias URLs o playlist)
 
 Primero intenta captions del video; si no hay, usa Whisper.
 
 ```bash
 stt "https://www.youtube.com/watch?v=…"
 stt youtube "https://youtu.be/…" -f txt,srt
+stt "https://youtu.be/…" "https://youtu.be/…" "https://youtu.be/…"
 stt "https://…" --whisper           # fuerza Whisper (ignora captions)
 stt "https://…" --with-most-rated-comments      # top 10 comentarios (default)
 stt "https://…" --with-most-rated-comments 25   # top N configurable
 stt "https://…" --cookies-from-browser chrome   # anti-bot (playlist larga)
 stt "https://…" --cookies-from-browser safari
+stt "https://youtu.be/…" "https://youtu.be/…" --separate
 ```
 
+Varias URLs, o una playlist, se guardan en **un mismo archivo**: cada video va en su apartado, con su título. `--separate` deja un archivo por video, como antes. En el menú, con más de un video, pregunta y el default es el archivo único.
+
+Entre un video y el siguiente hay una pausa de unos 5 segundos, para no disparar el *too many requests* de YouTube. Si aun así responde eso, espera (30s, luego 60s, luego 120s) y reintenta esa lectura. Si insiste, o si bloquea la IP, detiene la tanda y guarda lo que ya iba. Un video suelto no espera.
+
 Si el enlace trae video y playlist, el menú pregunta qué procesar.  
-Con `--with-most-rated-comments`, en playlists se guardan los comentarios top de **cada** video (`*-comments.md` junto a la transcripción).
+Con `--with-most-rated-comments`, los comentarios top siguen en un archivo por video (`*-comments.md`), aunque la transcripción vaya junta.
+
+En el archivo combinado, Markdown, texto y Word conservan las marcas de tiempo de cada video. SRT y VTT los ponen uno detrás de otro (cada video empieza con un cue de su título) para que no se pisen. El JSON trae `title` y `videos`, no la lista plana de un solo video.
 
 Si tras varios videos YouTube responde *Sign in to confirm you're not a bot*, usa `--cookies-from-browser` (sesión abierta en ese navegador) o `--cookies archivo.txt`.
 
@@ -232,7 +240,8 @@ También acepta monólogo (`voice: Paulina`), `speakers:` / `speaker:` en el fro
 | `-o`, `--output` | Carpeta de salida |
 | `--minutes N` | Vista previa: solo los primeros N minutos (local) |
 | `--whisper` | YouTube: forzar Whisper |
-| `--with-most-rated-comments [N]` | YouTube: top N comentarios por likes (default 10; también en playlists) |
+| `--with-most-rated-comments [N]` | YouTube: top N comentarios por likes (default 10; un archivo por video) |
+| `--separate` | YouTube: un archivo por video. Sin esto, varias URLs o una playlist van en un mismo archivo |
 | `--cookies-from-browser BROWSER` | YouTube: cookies del navegador (anti-bot) |
 | `--cookies FILE` | YouTube: archivo Netscape de cookies |
 | `--no-vad` | Desactiva VAD (mejor para canciones/música) |
