@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "INSTALACION-WINDOWS.docx"
 OUT_TXT = ROOT / "INSTALACION-WINDOWS.txt"
 # Al publicar una versión nueva, cambiar solo VERSION (y la huella en Instalar.bat).
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 ZIP_URL = f"https://github.com/pathros/stt/archive/refs/tags/v{VERSION}.zip"
 FOLDER = f"stt-{VERSION}"
 

@@ -19,7 +19,7 @@ y el audio que quiera transcribir (por ejemplo un .mp3).
 
 Abra el navegador (Edge o Chrome) y copie esta dirección:
 
-https://github.com/pathros/stt/archive/refs/tags/v0.1.0.zip
+https://github.com/pathros/stt/archive/refs/tags/v0.2.0.zip
 
 Se bajará un archivo comprimido (.zip). Casi siempre queda en Descargas.
 
@@ -28,11 +28,11 @@ Se bajará un archivo comprimido (.zip). Casi siempre queda en Descargas.
 Vaya a Descargas.
 Clic derecho sobre el archivo cuyo nombre empieza por stt.
 Elija Extraer todo y después Extraer.
-Se abre una carpeta llamada stt-0.1.0. Entre en ella.
+Se abre una carpeta llamada stt-0.2.0. Entre en ella.
 
 3. INSTALE CON UN DOBLE CLIC
 
-Dentro de stt-0.1.0, doble clic en Instalar.bat.
+Dentro de stt-0.2.0, doble clic en Instalar.bat.
 Si Windows muestra un aviso azul (“protegió su PC”),
 pulse Más información y luego Ejecutar de todas formas.
 No escriba nada. Espere. La primera vez puede tardar varios minutos.
@@ -64,6 +64,13 @@ SI MÁS ADELANTE QUIERE OTRA CARPETA
 En el Escritorio también queda Configurar-transcripcion.
 Doble clic, y ahí puede cambiar la carpeta o el formato.
 No hace falta para el uso de todos los días.
+
+UNA VEZ AL MES: TENER EL PROGRAMA AL DÍA
+
+En el Escritorio también queda Actualizar-transcripcion.
+Una vez al mes, o si deja de funcionar con videos de YouTube,
+doble clic ahí. Necesita internet. Espere a que diga Listo
+y cierre la ventana. No cambia la carpeta ni el formato.
 
 SI ALGO FALLA
 
