@@ -193,8 +193,9 @@ En CPU (p. ej. i5 + 16 GB) un audio de ~2 h con `medium` puede tardar **cerca de
 | `model`: `medium` | Equilibrio recomendado en oficina |
 | `beam_size`: `2` | Buen atajo de velocidad; poca pérdida vs `5` |
 | `beam_size`: `5` | Un poco mejor, más lento |
-| `batch_size`: `8` | Lotes en CPU (habla + VAD); suele ~1.5–2× |
-| `batch_size`: `0` | Desactiva lotes (p. ej. depuración) |
+| `batch_size`: `0` | Predeterminado: secuencial, no se salta frases |
+| `batch_size`: `8` | Lotes (habla + VAD): ~1.5× más rápido, pero puede perder finales de frase (más con `language: es`) |
+| `device`: `auto` | GPU de Apple (MPS) si existe, si no CPU; en un M3 Max, ~3× más rápido |
 | `language`: `es` | Más estable/rápido que `auto` si el audio es español |
 | `vad_filter`: `true` | Salta silencios (recomendado en habla) |
 | `--no-vad` | Canciones/música; sin lotes (el batch necesita VAD) |
@@ -271,11 +272,13 @@ Archivo: `config/config.json`
     "vad_filter": true,
     "compute_type": "int8",
     "initial_prompt": "",
-    "batch_size": 8
+    "batch_size": 0,
+    "device": "auto"
 }
 ```
 
 `initial_prompt` vacío: si el idioma es `es`, se usa una guía breve de puntuación.  
-`batch_size` > 0 acelera habla con VAD; con `--no-vad` (canciones) se ignora y va en modo secuencial.
+`batch_size` 0 (predeterminado) transcribe en secuencial. Con > 0 usa lotes con VAD: va más rápido, pero cada trozo de ~30 s se decodifica una sola vez y, si el modelo termina antes, ese final se pierde sin aviso. En una prueba de 5 min se perdió ~10 % del texto con `language: es` y ~4 % con `auto`. Con `--no-vad` (canciones) siempre va en secuencial.  
+`device`: `auto` (GPU de Apple si existe, si no CPU), `mps` o `cpu`. MPS es experimental en CTranslate2; si falla al abrir el modelo o al empezar, `stt` repite en CPU.
 
 Editable también desde el menú (`stt` → opción 4). Los flags de CLI sobrescriben la sesión actual sin guardar.

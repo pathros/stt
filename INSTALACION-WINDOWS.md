@@ -315,13 +315,13 @@ C:\Users\Secre-alag1\Apps\stt\config\config.json
     "vad_filter": true,
     "compute_type": "int8",
     "initial_prompt": "",
-    "batch_size": 8
+    "batch_size": 0
 }
 ```
 
 - **`docx`**: Word abre el archivo directo (recomendado en esta PC).
 - **`beam_size`: 2**: más rápido que 5 en CPU; calidad casi igual en dictados claros (alternativa: `3`).
-- **`batch_size`: 8**: acelera reuniones/habla (con VAD). Pon `0` solo si hay problemas.
+- **`batch_size`: 0**: transcribe de corrido, sin saltarse frases. Con `8` va ~1.5× más rápido, pero a veces pierde el final de alguna frase sin avisar.
 - Opcional: `"formats": ["docx", "txt"]` si también quieren un `.txt` con párrafos.
 
 Misma ruta con `\\` (también válido):
@@ -336,7 +336,7 @@ Misma ruta con `\\` (también válido):
     "vad_filter": true,
     "compute_type": "int8",
     "initial_prompt": "",
-    "batch_size": 8
+    "batch_size": 0
 }
 ```
 
@@ -352,7 +352,7 @@ Si prefieres Descargas y no quieres crear carpeta:
     "vad_filter": true,
     "compute_type": "int8",
     "initial_prompt": "",
-    "batch_size": 8
+    "batch_size": 0
 }
 ```
 
@@ -482,7 +482,8 @@ Un audio de ~2 h con `medium` en CPU puede tardar **cerca de 2 h o más**: es no
 |---------|-----------|
 | `could not spawn stt` / `not found` al usar el `.bat` | 1) Verificar `dir C:\Users\...\Apps\stt\.venv\Scripts\stt.exe`. Si no existe: `uv pip install -e .`. 2) Reemplazar el `.bat` del Escritorio por el que llama a `stt.exe` (sección 7), no `uv run stt`. |
 | `open() got an unexpected keyword argument 'metadata_errors'` | Librería de audio demasiado nueva. En la carpeta del programa: `uv pip install "av>=11,<19"` y vuelva a arrastrar el audio. |
-| La transcripción va lenta | En `config\config.json`, baje `"batch_size"` de `8` a `4`. Si sigue pesada, `2`. `0` apaga los lotes. |
+| La transcripción va lenta | Primero `"beam_size": 2` o `"model": "small"`. Si aun así urge, `"batch_size": 8` acelera ~1.5×, a cambio de que a veces se salte el final de alguna frase. |
+| Al texto le faltan pedazos de frases | En `config\config.json`, ponga `"batch_size": 0` (las instalaciones anteriores traían `8`). |
 | `Invalid \escape` / `config.json inválido` | En Windows, `"output"` con `/` o `\\`; **una sola `\` truena**. Ver sección 6 |
 | Rutas “no se encuentra” al pegar comandos | El usuario de la guía no es el de esa PC → `$env:USERNAME` |
 | `uv` no se reconoce | Nueva terminal o reiniciar Windows |
@@ -508,7 +509,7 @@ cd C:\Users\Secre-alag1\Apps\stt
 uv pip install -e .
 ```
 
-3. Ajustar `config.json` / `Transcribir.bat` si la guía lo indica (p. ej. `-f docx`).
+3. Ajustar `config.json` / `Transcribir.bat` si la guía lo indica (p. ej. `-f docx`). Si `config.json` dice `"batch_size": 8`, cámbielo a `0`: con lotes se pueden perder finales de frase.
 
 ---
 
@@ -523,4 +524,4 @@ Sustituye `Secre-alag1` / `TU_USUARIO` por el de **esa** computadora (`$env:USER
 | Salida en JSON (`output`) | `C:/Users/TU_USUARIO/Documents/Transcripciones` (con `/`, no `\`) |
 | Acceso (único) | Escritorio → `Transcribir.bat` (arrastrar MP3 → `.docx`) |
 
-Modelo: **`medium`** · idioma **`es`** · `beam_size` **`2`** · `batch_size` **`8`** · formato **`docx`** · compute **`int8`**.
+Modelo: **`medium`** · idioma **`es`** · `beam_size` **`2`** · `batch_size` **`0`** · formato **`docx`** · compute **`int8`**.

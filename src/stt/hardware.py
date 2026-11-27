@@ -32,11 +32,15 @@ class HardwareReport:
 
 
 def recommend(ram_gb: float, disk_free_gb: float) -> tuple[str, int, int, str]:
-    """Elige modelo y velocidad según la memoria, sin bajar de calidad de más."""
+    """Elige modelo y velocidad según la memoria, sin bajar de calidad de más.
+
+    ``batch`` va en 0 (secuencial) en todos los casos: con lotes se pierden
+    finales de frase sin aviso. Ver ``batch_size`` en config.py.
+    """
 
     if ram_gb and ram_gb < 8:
 
-        model, beam, batch = "small", 1, 4
+        model, beam, batch = "small", 1, 0
 
         note = (
             "Hay poca memoria. Se usará un modelo ligero "
@@ -45,7 +49,7 @@ def recommend(ram_gb: float, disk_free_gb: float) -> tuple[str, int, int, str]:
 
     elif ram_gb and ram_gb < 12:
 
-        model, beam, batch = "small", 2, 4
+        model, beam, batch = "small", 2, 0
 
         note = (
             "La memoria es justa. Se usará un modelo ligero, "
@@ -54,7 +58,7 @@ def recommend(ram_gb: float, disk_free_gb: float) -> tuple[str, int, int, str]:
 
     else:
 
-        model, beam, batch = "medium", 2, 8
+        model, beam, batch = "medium", 2, 0
 
         note = (
             "Hay memoria suficiente. Se usará el modelo medio: "

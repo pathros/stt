@@ -33,11 +33,16 @@ class Config:
     # Vacío = prompt automático en español; otro texto lo sobrescribe.
     initial_prompt: str = ""
 
-    # Inferencia por lotes (habla + VAD). 0 = desactivar.
-    batch_size: int = 8
+    # 0 = secuencial (predeterminado). >0 = lotes con VAD: ~1.5× más rápido
+    # en CPU, pero cada trozo de ~30 s se decodifica una sola vez y, si el
+    # modelo termina antes, el final de ese trozo se pierde sin aviso.
+    batch_size: int = 0
 
     # Carpeta local del modelo (USB o models/<nombre>). Vacío = buscar solo.
     model_path: str = ""
+
+    # auto = GPU de Apple (MPS) si existe, si no CPU · mps · cpu.
+    device: str = "auto"
 
 
 def load_config() -> Config:
@@ -59,9 +64,11 @@ def load_config() -> Config:
 
     data.setdefault("initial_prompt", "")
 
-    data.setdefault("batch_size", 8)
+    data.setdefault("batch_size", 0)
 
     data.setdefault("model_path", "")
+
+    data.setdefault("device", "auto")
 
     data["output"] = Path(data["output"]).expanduser()
 

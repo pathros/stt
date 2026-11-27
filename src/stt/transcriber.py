@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import itertools
 import os
 from pathlib import Path
 from typing import Iterator
@@ -7,7 +8,9 @@ from typing import Iterator
 from stt.segment import Segment
 
 
-_MODEL_CACHE: dict[tuple[str, str, int], object] = {}
+_MODEL_CACHE: dict[tuple[str, str, str, int], object] = {}
+
+_DEVICE_LABEL = {"cpu": "CPU", "mps": "GPU de Apple (MPS)"}
 
 # Marcas de agua / créditos que Whisper inventa con frecuencia en música.
 _HALLUCINATION_PHRASES = (
@@ -102,37 +105,136 @@ def _model_candidates(cfg) -> list[Path]:
     return found
 
 
-def _get_model(cfg):
-    """Carga (y cachea) el modelo de faster-whisper en CPU.
+def _mps_available() -> bool:
+    """True si CTranslate2 ve la GPU de Apple (Metal/MPS)."""
 
-    Antes de abrirlo comprueba que los archivos sean los de Systran.
-    Siempre con ``local_files_only``: no vuelve a bajar otra revisión.
+    try:
+
+        import ctranslate2
+
+        return ctranslate2.get_mps_device_count() > 0
+
+    except Exception:  # noqa: BLE001 — CTranslate2 < 4.9 o equipo sin Metal
+
+        return False
+
+
+def _resolve_device(cfg) -> str:
+    """Traduce ``device`` de config.json a lo que entiende CTranslate2.
+
+    ``auto`` usa la GPU de Apple (MPS) si existe y CPU en lo demás
+    (Windows, Linux, Mac Intel). ``mps`` la pide explícita; ``cpu`` la evita.
     """
 
-    from faster_whisper import WhisperModel
+    wanted = (getattr(cfg, "device", "auto") or "auto").strip().lower()
+
+    if wanted == "cpu":
+
+        return "cpu"
+
+    if wanted in ("auto", "mps"):
+
+        if _mps_available():
+
+            return "mps"
+
+        if wanted == "mps":
+
+            print("La GPU de Apple (MPS) no está disponible aquí; se usa CPU.")
+
+        return "cpu"
+
+    print(f'device "{wanted}" no se reconoce (use auto, mps o cpu); se usa CPU.')
+
+    return "cpu"
+
+
+def _compute_type_for(device: str, compute_type: str) -> str:
+    """En MPS, CTranslate2 cambia int8 por float16 y lo avisa en cada carga.
+
+    Se pide float16 directo: mismo resultado, sin el aviso.
+    """
+
+    if device == "mps" and compute_type.startswith("int8"):
+
+        return "float16"
+
+    return compute_type
+
+
+def _audited_model_dir(cfg) -> str:
+    """Carpeta del modelo, comprobada contra los archivos de Systran."""
 
     from stt.model_audit import ensure_official_model
 
     _compat_audio_open()
 
+    return str(ensure_official_model(cfg.model, _model_candidates(cfg)))
+
+
+def _get_model(cfg, local: str, device: str | None = None):
+    """Carga (y cachea) el modelo de faster-whisper ya auditado.
+
+    ``device`` None = el de config.json (``auto`` → MPS si hay GPU de
+    Apple). Si la GPU no logra abrir el modelo, cae a CPU.
+    Siempre con ``local_files_only``: no vuelve a bajar otra revisión.
+    """
+
+    from faster_whisper import WhisperModel
+
     threads = _cpu_threads()
 
-    local = str(ensure_official_model(cfg.model, _model_candidates(cfg)))
+    device = device or _resolve_device(cfg)
 
-    key = (local, cfg.compute_type, threads)
+    compute_type = _compute_type_for(device, cfg.compute_type)
+
+    key = (local, device, compute_type, threads)
 
     if key not in _MODEL_CACHE:
 
-        _MODEL_CACHE[key] = WhisperModel(
-            local,
-            device="cpu",
-            compute_type=cfg.compute_type,
-            cpu_threads=threads,
-            num_workers=1,
-            local_files_only=True,
-        )
+        try:
+
+            _MODEL_CACHE[key] = WhisperModel(
+                local,
+                device=device,
+                compute_type=compute_type,
+                cpu_threads=threads,
+                num_workers=1,
+                local_files_only=True,
+            )
+
+        except Exception as exc:  # noqa: BLE001
+
+            if device == "cpu":
+
+                raise
+
+            print(f"La GPU de Apple (MPS) no pudo abrir el modelo ({exc}); se usa CPU.")
+
+            # Se guarda bajo la llave de MPS para no reintentar en cada archivo.
+            _MODEL_CACHE[key] = _get_model(cfg, local, device="cpu")
+
+            return _MODEL_CACHE[key]
+
+        print(f"Dispositivo: {_DEVICE_LABEL.get(device, device)} · {compute_type}")
 
     return _MODEL_CACHE[key]
+
+
+def _peek(segments) -> Iterator:
+    """Saca ya el primer segmento para que un fallo de la GPU salga aquí."""
+
+    it = iter(segments)
+
+    try:
+
+        first = next(it)
+
+    except StopIteration:
+
+        return iter(())
+
+    return itertools.chain([first], it)
 
 
 def _initial_prompt(cfg, language: str | None) -> str | None:
@@ -180,55 +282,60 @@ def transcribe(
     `minutes`: si se indica, solo transcribe los primeros N minutos
     (vista previa).
 
-    Con VAD activado usa inferencia por lotes (más rápida en CPU) si
-    ``batch_size`` > 0. Con ``--no-vad`` (canciones) usa el camino
-    secuencial: el batch exige VAD o clips explícitos.
+    Por omisión (``batch_size`` 0) va en secuencial: si el modelo se
+    detiene antes de acabar una ventana, sigue desde ahí y no pierde texto.
+    Con VAD y ``batch_size`` > 0 usa lotes: más rápido, pero cada trozo se
+    decodifica una sola vez y un corte temprano tira el final del trozo
+    (peor con ``initial_prompt``, que en lotes se aplica a cada trozo).
+    Con ``--no-vad`` (canciones) siempre es secuencial.
 
     ``condition_on_previous_text`` va en False para evitar bucles donde
     se repite la misma línea aunque el audio ya cambió.
+
+    En MPS (experimental), si la GPU falla antes del primer segmento se
+    repite todo en CPU. Un fallo a media transcripción sí se propaga.
     """
 
-    model = _get_model(cfg)
+    local = _audited_model_dir(cfg)
 
     language = None if cfg.language == "auto" else cfg.language
 
     prompt = _initial_prompt(cfg, language)
 
-    batch_size = int(getattr(cfg, "batch_size", 8) or 0)
+    batch_size = int(getattr(cfg, "batch_size", 0) or 0)
 
-    # Batch + VAD = camino rápido para habla/reuniones.
-    # Sin VAD (música) → secuencial.
+    # Lotes solo si se piden y hay VAD; si no, secuencial (completo).
     use_batch = bool(cfg.vad_filter and batch_size > 0)
 
-    if use_batch:
+    def start(model):
 
-        from faster_whisper import BatchedInferencePipeline
+        if use_batch:
 
-        pipeline = BatchedInferencePipeline(model=model)
+            from faster_whisper import BatchedInferencePipeline
 
-        clip_timestamps = None
+            pipeline = BatchedInferencePipeline(model=model)
 
-        if minutes:
+            clip_timestamps = None
 
-            # Muestras a 16 kHz (formato que espera el pipeline por lotes).
-            end = int(float(minutes) * 60 * _SAMPLE_RATE)
+            if minutes:
 
-            clip_timestamps = [{"start": 0, "end": max(end, 1)}]
+                # Muestras a 16 kHz (formato que espera el pipeline por lotes).
+                end = int(float(minutes) * 60 * _SAMPLE_RATE)
 
-        raw_segments, info = pipeline.transcribe(
-            str(audio),
-            language=language,
-            beam_size=cfg.beam_size,
-            best_of=1,
-            vad_filter=clip_timestamps is None,
-            condition_on_previous_text=False,
-            initial_prompt=prompt,
-            batch_size=batch_size,
-            clip_timestamps=clip_timestamps,
-            without_timestamps=False,
-        )
+                clip_timestamps = [{"start": 0, "end": max(end, 1)}]
 
-    else:
+            return pipeline.transcribe(
+                str(audio),
+                language=language,
+                beam_size=cfg.beam_size,
+                best_of=1,
+                vad_filter=clip_timestamps is None,
+                condition_on_previous_text=False,
+                initial_prompt=prompt,
+                batch_size=batch_size,
+                clip_timestamps=clip_timestamps,
+                without_timestamps=False,
+            )
 
         clip = "0"
 
@@ -236,7 +343,7 @@ def transcribe(
 
             clip = f"0,{float(minutes) * 60:.3f}"
 
-        raw_segments, info = model.transcribe(
+        return model.transcribe(
             str(audio),
             language=language,
             beam_size=cfg.beam_size,
@@ -246,5 +353,25 @@ def transcribe(
             clip_timestamps=clip,
             initial_prompt=prompt,
         )
+
+    model = _get_model(cfg, local)
+
+    if model.model.device == "cpu":
+
+        raw_segments, info = start(model)
+
+        return info, _segment_generator(raw_segments)
+
+    try:
+
+        raw_segments, info = start(model)
+
+        raw_segments = _peek(raw_segments)
+
+    except Exception as exc:  # noqa: BLE001
+
+        print(f"La GPU de Apple (MPS) falló al transcribir ({exc}); se repite en CPU.")
+
+        raw_segments, info = start(_get_model(cfg, local, device="cpu"))
 
     return info, _segment_generator(raw_segments)

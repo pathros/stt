@@ -290,7 +290,9 @@ def handle_local(
 
         return
 
-    info(f"Modelo: {cfg.model} ({cfg.compute_type}, CPU) · idioma: {cfg.language}")
+    # Dispositivo y precisión los informa transcriber al cargar el modelo:
+    # con device "auto" puede ser MPS (float16) o caer a CPU si la GPU falla.
+    info(f"Modelo: {cfg.model} · idioma: {cfg.language}")
 
     if cfg.language == "auto":
 
