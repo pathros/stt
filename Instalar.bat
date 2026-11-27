@@ -6,7 +6,7 @@ REM Version fijada. No se sigue la rama main: si la cuenta cambiara,
 REM esta huella deja de coincidir y la instalacion se detiene.
 REM STT_SHA256 es la del ZIP de GitHub del tag (se publica en el release).
 set "STT_TAG=v0.2.0"
-set "STT_SHA256=pendiente"
+set "STT_SHA256=edb1fe2c2e9d5bd9406269ba46134ec531f6d2a293e1ac41ff689f7ebf074b3c"
 
 REM Si este archivo no está junto al programa, lo descarga solo
 REM en la carpeta del usuario (sirve aunque el nombre tenga espacios).

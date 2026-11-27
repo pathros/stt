@@ -7,7 +7,7 @@ Instrucciones para Windows (Bloc de notas o Word, no Markdown): **`INSTALACION-W
 No hay que copiar archivos a mano, ni editar `config.json`, ni escribir la ruta del usuario. Si el nombre lleva espacios (`Edith quijano`), el instalador lo resuelve.
 
 1. Descargue el ZIP de la versión fijada (no use la rama `main`): https://github.com/pathros/stt/archive/refs/tags/v0.2.0.zip
-2. Compruebe la huella SHA-256 del ZIP: `pendiente`. Es la misma que trae `Instalar.bat` (`STT_SHA256`). Si el archivo baja el programa por su cuenta, no continúa cuando la huella no coincide.
+2. Compruebe la huella SHA-256 del ZIP: `edb1fe2c2e9d5bd9406269ba46134ec531f6d2a293e1ac41ff689f7ebf074b3c`. Es la misma que trae `Instalar.bat` (`STT_SHA256`). Si el archivo baja el programa por su cuenta, no continúa cuando la huella no coincide.
 3. Clic derecho → **Extraer todo**.
 4. Entre en la carpeta `stt-0.2.0` y doble clic en **`Instalar.bat`**.
 5. Espere (internet la primera vez). No escriba nada. Si Python o uv ya están instalados, los usa y no los vuelve a instalar. Ahí se descarga el modelo de Systran y se comprueba su huella.

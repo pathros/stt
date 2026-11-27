@@ -68,7 +68,7 @@ brew upgrade ffmpeg                 # ffmpeg sí es de Homebrew
 Instrucciones para abrir sin Markdown: [INSTALACION-WINDOWS.txt](INSTALACION-WINDOWS.txt) (Bloc de notas) y [INSTALACION-WINDOWS.docx](INSTALACION-WINDOWS.docx) (Word).
 
 1. Descargue el ZIP de la versión [v0.2.0](https://github.com/pathros/stt/archive/refs/tags/v0.2.0.zip). No use la rama `main`.
-2. Huella SHA-256 de ese ZIP: `pendiente`.
+2. Huella SHA-256 de ese ZIP: `edb1fe2c2e9d5bd9406269ba46134ec531f6d2a293e1ac41ff689f7ebf074b3c`.
 3. Extraiga y doble clic en **`Instalar.bat`**. Si Python o uv ya están, no los vuelve a instalar.
 4. En el Escritorio, arrastre el audio encima de **Transcribir**.
 
