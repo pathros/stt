@@ -107,18 +107,15 @@ def _confirm(question: str) -> bool:
 
 
 def _pip_install(args: list[str]) -> None:
+    """pip si este Python lo trae; si no (venv de uv en Windows), uv pip.
 
-    cmd = [sys.executable, "-m", "pip", "install", *args]
+    Antes se esperaba FileNotFoundError, pero sin pip el error es
+    «No module named pip» (código 1) y nunca se probaba uv.
+    """
 
-    try:
+    from stt.updater import install_command
 
-        subprocess.check_call(cmd)
-
-    except FileNotFoundError:
-
-        subprocess.check_call(
-            ["uv", "pip", "install", "--python", sys.executable, *args]
-        )
+    subprocess.check_call(install_command(args))
 
 
 def install_voices_package() -> None:

@@ -499,17 +499,43 @@ Un audio de ~2 h con `medium` en CPU puede tardar **cerca de 2 h o más**: es no
 
 ## 11. Actualizar el programa más adelante
 
-Cuando haya cambios de código **y** nuevas dependencias (p. ej. Word):
+Hay dos cosas distintas que actualizar. Ninguna la hace Windows Update ni otro programa por su cuenta.
 
-1. Copiar los `.py` / `pyproject.toml` actualizados (sin pisar `config\config.json` ni `.venv`).
-2. En PowerShell:
+### 11.1 Librerías (lo de cada mes)
+
+faster-whisper, CTranslate2 (el motor), yt-dlp (YouTube) y las demás librerías viven en `.venv` y no se actualizan solas.
+
+- **Doble clic en `Actualizar-transcripcion`** (Escritorio), **o**
+- doble clic en `Actualizar.bat` (carpeta del programa), **o**
+- en PowerShell:
+
+```powershell
+cd C:\Users\Secre-alag1\Apps\stt
+.\.venv\Scripts\stt.exe actualizar
+```
+
+Espere a que diga **Listo**. Muestra qué versiones cambiaron y comprueba que todo abre. No toca `config\config.json`, el modelo ni el código. Respeta los límites de `pyproject.toml` (p. ej. `av<19`).
+
+Conviene una vez al mes, o en cuanto YouTube deje de bajar audios.
+
+### 11.2 Código (versión nueva del programa)
+
+Las instalaciones de **v0.1.0** no tienen el comando `actualizar` ni el icono: primero hay que pasarlas a la versión nueva.
+
+1. Descargue el ZIP de la versión nueva (la que indique el README) y compruebe su huella SHA-256, igual que en la sección 1.
+2. Extraiga y copie su contenido **encima** de `C:\Users\...\Apps\stt`. **No borre** `config\config.json`, `models` ni `.venv`.
+3. En PowerShell:
 
 ```powershell
 cd C:\Users\Secre-alag1\Apps\stt
 uv pip install -e .
+.\.venv\Scripts\stt.exe actualizar
+.\.venv\Scripts\stt.exe configurar --auto
 ```
 
-3. Ajustar `config.json` / `Transcribir.bat` si la guía lo indica (p. ej. `-f docx`). Si `config.json` dice `"batch_size": 8`, cámbielo a `0`: con lotes se pueden perder finales de frase.
+`configurar --auto` vuelve a crear los iconos del Escritorio (ahora también **Actualizar-transcripcion**). Ojo: también vuelve a dejar Word y Descargas; si esa PC usaba otra carpeta, ajústela después con **Configurar-transcripcion**.
+
+4. Si no corrió `configurar --auto`, abra `config\config.json`: si dice `"batch_size": 8`, cámbielo a `0` (con lotes se pueden perder finales de frase).
 
 ---
 

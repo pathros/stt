@@ -10,7 +10,10 @@ from docx.shared import Pt, RGBColor
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "INSTALACION-WINDOWS.docx"
 OUT_TXT = ROOT / "INSTALACION-WINDOWS.txt"
-ZIP_URL = "https://github.com/pathros/stt/archive/refs/tags/v0.1.0.zip"
+# Al publicar una versión nueva, cambiar solo VERSION (y la huella en Instalar.bat).
+VERSION = "0.1.0"
+ZIP_URL = f"https://github.com/pathros/stt/archive/refs/tags/v{VERSION}.zip"
+FOLDER = f"stt-{VERSION}"
 
 
 def add_heading(doc: Document, text: str, level: int = 1) -> None:
@@ -97,7 +100,7 @@ def main() -> None:
             "Vaya a Descargas.",
             "Clic derecho sobre el archivo cuyo nombre empieza por stt.",
             "Elija Extraer todo y después Extraer.",
-            "Se abre una carpeta llamada stt-0.1.0. Entre en ella.",
+            f"Se abre una carpeta llamada {FOLDER}. Entre en ella.",
         ],
     )
 
@@ -106,7 +109,7 @@ def main() -> None:
         "3",
         "Instale con un doble clic",
         [
-            "Dentro de stt-0.1.0, doble clic en Instalar.bat.",
+            f"Dentro de {FOLDER}, doble clic en Instalar.bat.",
             "Si Windows muestra un aviso azul (“protegió su PC”), pulse Más información y luego Ejecutar de todas formas.",
             "No escriba nada. Espere. La primera vez puede tardar varios minutos.",
             "Si Python o uv ya están en la computadora, el instalador los usa y no los vuelve a instalar.",
@@ -174,6 +177,16 @@ def main() -> None:
         "No hace falta para el uso de todos los días.",
     )
 
+    add_heading(doc, "Una vez al mes: tener el programa al día", 1)
+
+    add_body(
+        doc,
+        "En el Escritorio también queda Actualizar-transcripcion. "
+        "Una vez al mes, o si deja de funcionar con videos de YouTube, "
+        "doble clic ahí. Necesita internet. Espere a que diga Listo y "
+        "cierre la ventana. No cambia la carpeta ni el formato.",
+    )
+
     add_heading(doc, "Si algo falla", 1)
 
     add_body(
@@ -214,11 +227,11 @@ def main() -> None:
         "Vaya a Descargas.",
         "Clic derecho sobre el archivo cuyo nombre empieza por stt.",
         "Elija Extraer todo y después Extraer.",
-        "Se abre una carpeta llamada stt-0.1.0. Entre en ella.",
+        f"Se abre una carpeta llamada {FOLDER}. Entre en ella.",
         "",
         "3. INSTALE CON UN DOBLE CLIC",
         "",
-        "Dentro de stt-0.1.0, doble clic en Instalar.bat.",
+        f"Dentro de {FOLDER}, doble clic en Instalar.bat.",
         "Si Windows muestra un aviso azul (“protegió su PC”),",
         "pulse Más información y luego Ejecutar de todas formas.",
         "No escriba nada. Espere. La primera vez puede tardar varios minutos.",
@@ -250,6 +263,13 @@ def main() -> None:
         "En el Escritorio también queda Configurar-transcripcion.",
         "Doble clic, y ahí puede cambiar la carpeta o el formato.",
         "No hace falta para el uso de todos los días.",
+        "",
+        "UNA VEZ AL MES: TENER EL PROGRAMA AL DÍA",
+        "",
+        "En el Escritorio también queda Actualizar-transcripcion.",
+        "Una vez al mes, o si deja de funcionar con videos de YouTube,",
+        "doble clic ahí. Necesita internet. Espere a que diga Listo",
+        "y cierre la ventana. No cambia la carpeta ni el formato.",
         "",
         "SI ALGO FALLA",
         "",

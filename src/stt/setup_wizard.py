@@ -111,14 +111,16 @@ def _write_bat(path: Path, lines: list[str]) -> None:
     path.write_text("\r\n".join(lines) + "\r\n", encoding="utf-8")
 
 
-def write_shortcuts(project: Path, desktop: Path) -> tuple[Path, Path]:
-    """Crea en el Escritorio el acceso de arrastrar y el de volver a configurar."""
+def write_shortcuts(project: Path, desktop: Path) -> tuple[Path, Path, Path]:
+    """Crea en el Escritorio los accesos de arrastrar, configurar y actualizar."""
 
     desktop.mkdir(parents=True, exist_ok=True)
 
     home = str(project)
 
     transcribir = desktop / "Transcribir.bat"
+
+    actualizar = desktop / "Actualizar-transcripcion.bat"
 
     configurar = desktop / "Configurar-transcripcion.bat"
 
@@ -164,7 +166,32 @@ def write_shortcuts(project: Path, desktop: Path) -> tuple[Path, Path]:
         ],
     )
 
-    return transcribir, configurar
+    _write_bat(
+        actualizar,
+        [
+            "@echo off",
+            "setlocal",
+            "chcp 65001 >nul",
+            f"set \"STT_HOME={home}\"",
+            "set \"STT_EXE=%STT_HOME%\\.venv\\Scripts\\stt.exe\"",
+            "set \"PATH=%USERPROFILE%\\.local\\bin;%PATH%\"",
+            "cd /d \"%STT_HOME%\" 2>nul",
+            "if not exist \"%STT_EXE%\" (",
+            "  echo No se encuentra el programa. Vuelva a ejecutar Instalar.bat",
+            "  pause",
+            "  exit /b 1",
+            ")",
+            "echo.",
+            "echo  Actualizando las librerias del programa. Hace falta internet.",
+            "echo  No cierre esta ventana hasta que diga Listo.",
+            "echo.",
+            "\"%STT_EXE%\" actualizar",
+            "echo.",
+            "pause",
+        ],
+    )
+
+    return transcribir, configurar, actualizar
 
 
 def run_setup(auto: bool = False) -> None:
@@ -282,14 +309,18 @@ def run_setup(auto: bool = False) -> None:
 
     if os.name == "nt":
 
-        transcribir, configurar = write_shortcuts(project_dir(), desktop_dir())
+        transcribir, configurar, actualizar = write_shortcuts(
+            project_dir(), desktop_dir()
+        )
 
         print()
-        print("En el Escritorio quedaron dos iconos:")
+        print("En el Escritorio quedaron tres iconos:")
         print(f"  {transcribir.name}")
         print("    Arrastre ahí el audio de la entrevista.")
         print(f"  {configurar.name}")
         print("    Para cambiar carpeta, formato o modelo más adelante.")
+        print(f"  {actualizar.name}")
+        print("    Una vez al mes, para tener las librerías al día.")
 
     else:
 

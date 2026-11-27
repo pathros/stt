@@ -17,7 +17,7 @@ def main():
         nargs="*",
         help=(
             "Uno o varios archivos locales, una o varias URLs de YouTube, "
-            "'youtube', 'podcast', 'voces' o vacío para el menú"
+            "'youtube', 'podcast', 'voces', 'actualizar' o vacío para el menú"
         ),
     )
 
@@ -213,6 +213,16 @@ def main():
         run_setup(auto=args.auto)
 
         return
+
+    if head in {"actualizar", "update"}:
+
+        if rest:
+
+            parser.error("«actualizar» no admite otros argumentos.")
+
+        from stt.updater import run_update
+
+        raise SystemExit(run_update())
 
     if head == "voces":
 
