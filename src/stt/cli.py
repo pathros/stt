@@ -211,30 +211,30 @@ def handle_local(
     minutes: float | None = None,
     speakers: int | None = None,
     names: str | None = None,
+    paths: list[str] | None = None,
 ) -> None:
-    """Transcribe un archivo local con faster-whisper."""
+    """Transcribe uno o varios archivos locales con faster-whisper.
+
+    Varias rutas → un archivo de salida por audio (mismo modelo y flags).
+    """
 
     section("Archivo local")
 
-    # Si ya llegó un archivo (acceso directo o comando), no se pregunta nada:
+    # Si ya llegaron rutas (comando o acceso directo), no se pregunta nada:
     # se usan la carpeta y el formato guardados en la configuración.
-    from_shortcut = path is not None
+    from_shortcut = path is not None or paths is not None
 
-    if path is None:
+    if paths is not None:
 
-        path = Prompt.ask("Ruta del archivo").strip()
+        raw_paths = list(paths)
 
-    audio = expand_path(path)
+    elif path is not None:
 
-    if not audio.exists():
+        raw_paths = [path]
 
-        error(f"El archivo no existe: {audio}")
+    else:
 
-        return
-
-    if not detect_audio(audio):
-
-        warn("La extensión no parece de audio/vídeo soportado.")
+        raw_paths = [Prompt.ask("Ruta del archivo").strip()]
 
     if formats is None:
 
@@ -268,7 +268,27 @@ def handle_local(
 
         return
 
-    info(f"Archivo: {audio}")
+    audios: list = []
+
+    for raw in raw_paths:
+
+        audio = expand_path(raw)
+
+        if not audio.exists():
+
+            error(f"El archivo no existe: {audio}")
+
+            continue
+
+        if not detect_audio(audio):
+
+            warn(f"La extensión no parece de audio/vídeo soportado: {audio.name}")
+
+        audios.append(audio)
+
+    if not audios:
+
+        return
 
     info(f"Modelo: {cfg.model} ({cfg.compute_type}, CPU) · idioma: {cfg.language}")
 
@@ -288,22 +308,44 @@ def handle_local(
 
         warn(f"Vista previa: solo los primeros {minutes:g} min.")
 
+    if len(audios) > 1:
+
+        info(f"{len(audios)} archivo(s) a transcribir (salida separada por cada uno).")
+
     speaker_count, speaker_names = _resolve_speakers(
         speakers,
         names,
         offer=not from_shortcut and speakers is None,
     )
 
-    _run_whisper(
-        cfg,
-        audio,
-        formats,
-        timestamps,
-        stem=safe_filename(audio.stem),
-        title=audio.stem,
-        minutes=minutes,
-        diarize_plan=_speaker_plan(speaker_count, speaker_names),
-    )
+    plan = _speaker_plan(speaker_count, speaker_names)
+
+    for i, audio in enumerate(audios, start=1):
+
+        if len(audios) > 1:
+
+            console.print(f"[cyan]▶[/cyan] [{i}/{len(audios)}] {audio.name}")
+
+        else:
+
+            info(f"Archivo: {audio}")
+
+        try:
+
+            _run_whisper(
+                cfg,
+                audio,
+                formats,
+                timestamps,
+                stem=safe_filename(audio.stem),
+                title=audio.stem,
+                minutes=minutes,
+                diarize_plan=plan,
+            )
+
+        except Exception as exc:  # noqa: BLE001
+
+            error(f"Error con «{audio.name}»: {exc}")
 
 
 def _run_whisper(

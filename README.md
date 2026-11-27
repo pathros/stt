@@ -82,6 +82,14 @@ stt ~/Audio/entrevista.m4a -f md,srt -t
 stt demo.wav --minutes 2          # solo los primeros 2 minutos
 ```
 
+Varios archivos en una sola corrida (un archivo de salida por cada audio; mismos flags para todos):
+
+```bash
+stt audio1.wav audio2.wav audio3.wav
+stt path/to/a.wav path/to/b.m4a -l uk --no-vad -f md
+stt reunion1.m4a reunion2.m4a --speakers 2 --names "Ana,Luis"
+```
+
 Extensiones reconocidas: `.mp3`, `.m4a`, `.opus`, `.wav`, `.flac`, `.aac`, `.ogg`, `.mp4`, `.mkv`, `.webm`.
 
 Idioma desconocido: deja `-l auto` (default) o omítelo; Whisper lo detecta.  

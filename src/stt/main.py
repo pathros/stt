@@ -16,8 +16,8 @@ def main():
         "sources",
         nargs="*",
         help=(
-            "Archivo local, una o varias URLs de YouTube, 'youtube', "
-            "'podcast', 'voces' o vacío para el menú"
+            "Uno o varios archivos locales, una o varias URLs de YouTube, "
+            "'youtube', 'podcast', 'voces' o vacío para el menú"
         ),
     )
 
@@ -286,21 +286,21 @@ def main():
 
         parser.error("--separate solo aplica a YouTube.")
 
-    if rest:
+    if any(_is_youtube_url(item) for item in sources):
 
         parser.error(
-            "Solo se admite un archivo local. "
-            "Para YouTube puedes pasar varias URLs."
+            "No se pueden mezclar archivos locales con URLs de YouTube. "
+            "Pasa solo rutas locales, o solo URLs."
         )
 
     handle_local(
         cfg,
-        head,
         formats=formats,
         timestamps=timestamps,
         minutes=args.minutes,
         speakers=args.speakers,
         names=args.names,
+        paths=sources,
     )
 
 
