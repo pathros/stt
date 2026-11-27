@@ -41,7 +41,8 @@ class Config:
     # Carpeta local del modelo (USB o models/<nombre>). Vacío = buscar solo.
     model_path: str = ""
 
-    # auto = GPU de Apple (MPS) si existe, si no CPU · mps · cpu.
+    # auto = GPU de Apple (MPS) o NVIDIA (CUDA) si existe, si no CPU.
+    # También: mps · cuda · cpu.
     device: str = "auto"
 
 

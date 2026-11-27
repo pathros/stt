@@ -10,7 +10,7 @@ from stt.segment import Segment
 
 _MODEL_CACHE: dict[tuple[str, str, str, int], object] = {}
 
-_DEVICE_LABEL = {"cpu": "CPU", "mps": "GPU de Apple (MPS)"}
+_DEVICE_LABEL = {"cpu": "CPU", "mps": "GPU de Apple (MPS)", "cuda": "GPU NVIDIA (CUDA)"}
 
 # Marcas de agua / créditos que Whisper inventa con frecuencia en música.
 _HALLUCINATION_PHRASES = (
@@ -105,16 +105,18 @@ def _model_candidates(cfg) -> list[Path]:
     return found
 
 
-def _mps_available() -> bool:
-    """True si CTranslate2 ve la GPU de Apple (Metal/MPS)."""
+def _gpu_available(kind: str) -> bool:
+    """True si CTranslate2 ve una GPU de ese tipo (``mps`` o ``cuda``)."""
 
     try:
 
         import ctranslate2
 
-        return ctranslate2.get_mps_device_count() > 0
+        count = getattr(ctranslate2, f"get_{kind}_device_count")
 
-    except Exception:  # noqa: BLE001 — CTranslate2 < 4.9 o equipo sin Metal
+        return count() > 0
+
+    except Exception:  # noqa: BLE001 — CTranslate2 viejo, sin driver o sin GPU
 
         return False
 
@@ -122,8 +124,8 @@ def _mps_available() -> bool:
 def _resolve_device(cfg) -> str:
     """Traduce ``device`` de config.json a lo que entiende CTranslate2.
 
-    ``auto`` usa la GPU de Apple (MPS) si existe y CPU en lo demás
-    (Windows, Linux, Mac Intel). ``mps`` la pide explícita; ``cpu`` la evita.
+    ``auto``: GPU de Apple (MPS) si existe, si no NVIDIA (CUDA), si no CPU.
+    ``mps`` / ``cuda`` la piden explícita; ``cpu`` la evita.
     """
 
     wanted = (getattr(cfg, "device", "auto") or "auto").strip().lower()
@@ -132,32 +134,47 @@ def _resolve_device(cfg) -> str:
 
         return "cpu"
 
-    if wanted in ("auto", "mps"):
+    if wanted == "auto":
 
-        if _mps_available():
+        for kind in ("mps", "cuda"):
 
-            return "mps"
+            if _gpu_available(kind):
 
-        if wanted == "mps":
-
-            print("La GPU de Apple (MPS) no está disponible aquí; se usa CPU.")
+                return kind
 
         return "cpu"
 
-    print(f'device "{wanted}" no se reconoce (use auto, mps o cpu); se usa CPU.')
+    if wanted in ("mps", "cuda"):
+
+        if _gpu_available(wanted):
+
+            return wanted
+
+        print(f"La {_DEVICE_LABEL[wanted]} no está disponible aquí; se usa CPU.")
+
+        return "cpu"
+
+    print(f'device "{wanted}" no se reconoce (use auto, mps, cuda o cpu); se usa CPU.')
 
     return "cpu"
 
 
 def _compute_type_for(device: str, compute_type: str) -> str:
-    """En MPS, CTranslate2 cambia int8 por float16 y lo avisa en cada carga.
+    """Precisión según el dispositivo, para ``compute_type`` int8 (el de CPU).
 
-    Se pide float16 directo: mismo resultado, sin el aviso.
+    MPS: CTranslate2 cambia int8 por float16 y lo avisa en cada carga;
+    se pide float16 directo. CUDA: int8_float16, lo usual en GPU NVIDIA.
     """
 
-    if device == "mps" and compute_type.startswith("int8"):
+    if compute_type.startswith("int8"):
 
-        return "float16"
+        if device == "mps":
+
+            return "float16"
+
+        if device == "cuda":
+
+            return "int8_float16"
 
     return compute_type
 
@@ -175,8 +192,8 @@ def _audited_model_dir(cfg) -> str:
 def _get_model(cfg, local: str, device: str | None = None):
     """Carga (y cachea) el modelo de faster-whisper ya auditado.
 
-    ``device`` None = el de config.json (``auto`` → MPS si hay GPU de
-    Apple). Si la GPU no logra abrir el modelo, cae a CPU.
+    ``device`` None = el de config.json (``auto`` → MPS o CUDA si hay
+    GPU). Si la GPU no logra abrir el modelo, cae a CPU.
     Siempre con ``local_files_only``: no vuelve a bajar otra revisión.
     """
 
@@ -209,9 +226,9 @@ def _get_model(cfg, local: str, device: str | None = None):
 
                 raise
 
-            print(f"La GPU de Apple (MPS) no pudo abrir el modelo ({exc}); se usa CPU.")
+            print(f"La {_DEVICE_LABEL[device]} no pudo abrir el modelo ({exc}); se usa CPU.")
 
-            # Se guarda bajo la llave de MPS para no reintentar en cada archivo.
+            # Se guarda bajo la llave de la GPU para no reintentar en cada archivo.
             _MODEL_CACHE[key] = _get_model(cfg, local, device="cpu")
 
             return _MODEL_CACHE[key]
@@ -292,8 +309,9 @@ def transcribe(
     ``condition_on_previous_text`` va en False para evitar bucles donde
     se repite la misma línea aunque el audio ya cambió.
 
-    En MPS (experimental), si la GPU falla antes del primer segmento se
-    repite todo en CPU. Un fallo a media transcripción sí se propaga.
+    En GPU (MPS es experimental; CUDA puede no tener sus DLL), si falla
+    antes del primer segmento se repite todo en CPU. Un fallo a media
+    transcripción sí se propaga.
     """
 
     local = _audited_model_dir(cfg)
@@ -370,7 +388,9 @@ def transcribe(
 
     except Exception as exc:  # noqa: BLE001
 
-        print(f"La GPU de Apple (MPS) falló al transcribir ({exc}); se repite en CPU.")
+        label = _DEVICE_LABEL.get(model.model.device, model.model.device)
+
+        print(f"La {label} falló al transcribir ({exc}); se repite en CPU.")
 
         raw_segments, info = start(_get_model(cfg, local, device="cpu"))
 
