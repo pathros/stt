@@ -29,6 +29,8 @@ Las capturas son de macOS. En Windows la ventana hace lo mismo: barra, texto en 
 | Formato por defecto | Markdown (`.md`) | Word (`.docx`) |
 | Arrastrar el audio a un icono | No. Se usa la terminal | Sí: icono **Transcribir** |
 | Separar quién habla | Si la memoria alcanza | Si la memoria alcanza |
+| Acelerar con la tarjeta gráfica | Sí, en Apple Silicon (MPS), solo | Sí, con NVIDIA (CUDA), solo; si no hay, CPU |
+| Actualizar librerías | `stt actualizar` | Sí: icono **Actualizar-transcripcion** |
 | Podcast con voz del sistema (`say`) | Sí | No. En Windows el podcast usa voces en línea (`edge`) |
 
 ## macOS
@@ -49,6 +51,18 @@ stt ~/Downloads/entrevista.mp3 -f docx -o ~/Downloads
 
 Para dejarlo fijo: `stt` → opción 4 (configuración), o `stt configurar`. Ahí se eligen carpeta y formato. Enter en la carpeta usa Descargas.
 
+### Mantenerlo al día (macOS)
+
+Homebrew no ve el entorno de Python de `stt` (pyenv o venv): las librerías se actualizan desde el propio programa.
+
+```bash
+cd ruta/al/proyecto && git pull     # código nuevo, si lo hay
+stt actualizar                      # faster-whisper, CTranslate2, yt-dlp…
+brew upgrade ffmpeg                 # ffmpeg sí es de Homebrew
+```
+
+`stt actualizar` usa el mismo Python donde está instalado `stt` (pip, o `uv pip` si ese entorno no trae pip). Respeta los límites de `pyproject.toml` (p. ej. `av<19`), muestra qué versiones cambiaron y comprueba que las librerías abren. Conviene correrlo una vez al mes, o en cuanto YouTube deje de bajar (yt-dlp se atrasa rápido).
+
 ## Windows
 
 Instrucciones para abrir sin Markdown: [INSTALACION-WINDOWS.txt](INSTALACION-WINDOWS.txt) (Bloc de notas) y [INSTALACION-WINDOWS.docx](INSTALACION-WINDOWS.docx) (Word).
@@ -59,6 +73,8 @@ Instrucciones para abrir sin Markdown: [INSTALACION-WINDOWS.txt](INSTALACION-WIN
 4. En el Escritorio, arrastre el audio encima de **Transcribir**.
 
 El Word queda en Descargas. Para otra carpeta o para pasar a Markdown: doble clic en **Configurar-transcripcion**.
+
+Para tener las librerías al día: doble clic en **Actualizar-transcripcion** (Escritorio) o en `Actualizar.bat` (carpeta del programa). Hace lo mismo que `stt actualizar` en macOS. Las instalaciones de v0.1.0 no traen ese icono: primero hay que instalar la versión nueva (ver [INSTALACION-WINDOWS.md](INSTALACION-WINDOWS.md), sección 11).
 
 La instalación descarga el modelo de **Systran** en una revisión fijada y comprueba la huella de cada archivo. `model.bin` tiene que ser CTranslate2, no un programa ejecutable. Si no coincide, no se abre.
 
@@ -181,24 +197,40 @@ En macOS el archivo por defecto es Markdown. En Windows, el instalador deja Word
 
 Salida por defecto en los dos sistemas: la carpeta Descargas (`~/Downloads`).
 
-### Rendimiento y puntuación (CPU)
+### Rendimiento y puntuación
 
-Whisper **sí puntúa** de fábrica (`medium` / `large-v3`). Si el texto “parece sin puntuación”, suele ser por mirar salidas muy fragmentadas o un modelo más chico (`tiny`/`base`).
+Los valores por defecto (`medium`, `beam_size` 2, secuencial, `device` auto, `condition_on_previous_text` true) salen de comparar modelos y opciones en dos audios en español: 5 min de un monólogo grabado y 10 min de una reunión de Zoom con varias voces.
 
-En CPU (p. ej. i5 + 16 GB) un audio de ~2 h con `medium` puede tardar **cerca de la duración del audio** (a veces más): es esperado.
+| Opción (5 min de monólogo) | GPU Apple M3 Max | CPU (8 hilos) | Palabras | Signos de puntuación |
+|---|---|---|---|---|
+| **`medium`, beam 2 (por defecto)** | **16 s** | **~45 s** | 601 | 55 |
+| `medium`, beam 1 | 13 s | 36 s | 600 | 56 |
+| `large-v3`, beam 5 (sin condicionar, el modo anterior) | 25 s | 86 s | 603 | 16 |
+
+Lo que se encontró:
+
+- **`large-v3` no es mejor aquí.** Sin condicionar en el texto previo se salta tramos enteros en reuniones (en el Zoom, 4 de 20 ventanas de 30 s quedaron casi vacías) y apenas puntúa. Condicionado, repitió una frase en bucle. `medium` no tuvo ninguno de los dos problemas y tarda menos de la mitad.
+- **Sin prompt, Whisper casi no puntúa** (0 signos en 5 min). Por eso, con `language: auto`, `stt` detecta el idioma primero y, si es español, le da a Whisper la guía de puntuación.
+- **`condition_on_previous_text`** hace que cada ventana conserve la puntuación de la anterior (de 29 a 55 signos en el monólogo). Si alguna vez ve líneas repetidas en bucle, póngalo en `false`.
+- **Lotes (`batch_size` > 0):** más rápidos, pero pierden finales de frase sin aviso. Ver Configuración.
+
+En CPU (p. ej. i5 + 16 GB) un audio de ~2 h con `medium` puede tardar **cerca de la duración del audio** (a veces más): es esperado. Con GPU (Apple o NVIDIA) va varias veces más rápido.
 
 | Ajuste | Efecto |
 |--------|--------|
-| `model`: `small` | Más rápido, algo menos calidad/puntuación |
-| `model`: `medium` | Equilibrio recomendado en oficina |
-| `beam_size`: `2` | Buen atajo de velocidad; poca pérdida vs `5` |
-| `beam_size`: `5` | Un poco mejor, más lento |
+| `model`: `small` | Más rápido, algo menos calidad/puntuación (el instalador lo elige con menos de 12 GB de memoria) |
+| `model`: `medium` | Predeterminado: el mejor equilibrio medido |
+| `model`: `large-v3` | Más lento; en reuniones puede saltarse tramos |
+| `beam_size`: `1` | ~20 % más rápido que 2, casi igual calidad |
+| `beam_size`: `2` | Predeterminado |
+| `beam_size`: `5` | Más lento, sin mejora medible con `medium` |
 | `batch_size`: `0` | Predeterminado: secuencial, no se salta frases |
 | `batch_size`: `8` | Lotes (habla + VAD): ~1.5× más rápido, pero puede perder finales de frase (más con `language: es`) |
-| `device`: `auto` | GPU de Apple (MPS) si existe, si no CPU; en un M3 Max, ~3× más rápido |
-| `language`: `es` | Más estable/rápido que `auto` si el audio es español |
+| `device`: `auto` | GPU de Apple (MPS) o NVIDIA (CUDA) si existe, si no CPU; en un M3 Max, ~3× más rápido |
+| `condition_on_previous_text`: `true` | Predeterminado: mejor puntuación; `false` si aparecen bucles |
+| `language`: `es` | Igual de rápido que `auto`; útil si el audio mezcla idiomas |
 | `vad_filter`: `true` | Salta silencios (recomendado en habla) |
-| `--no-vad` | Canciones/música; sin lotes (el batch necesita VAD) |
+| `--no-vad` | Canciones/música; sin lotes ni condicionar en lo previo |
 
 ## Podcast (texto → audio)
 
@@ -264,21 +296,25 @@ Archivo: `config/config.json`
 
 ```json
 {
-    "model": "large-v3",
+    "model": "medium",
     "language": "auto",
     "output": "~/Downloads",
     "formats": ["md"],
-    "beam_size": 5,
+    "beam_size": 2,
     "vad_filter": true,
     "compute_type": "int8",
     "initial_prompt": "",
     "batch_size": 0,
-    "device": "auto"
+    "device": "auto",
+    "condition_on_previous_text": true
 }
 ```
 
-`initial_prompt` vacío: si el idioma es `es`, se usa una guía breve de puntuación.  
+Las claves nuevas (`batch_size`, `device`, `condition_on_previous_text`) pueden faltar: toman los valores de arriba, así que un `config.json` viejo sigue sirviendo. Lo que sí conserva es su `model` y su `beam_size`; para pasar a los valores medidos, cámbielos a `medium` y `2`.
+
+`initial_prompt` vacío: si el idioma es `es` (fijado, o detectado con `auto`), se usa una guía breve de puntuación. Sin ella Whisper casi no puntúa.  
 `batch_size` 0 (predeterminado) transcribe en secuencial. Con > 0 usa lotes con VAD: va más rápido, pero cada trozo de ~30 s se decodifica una sola vez y, si el modelo termina antes, ese final se pierde sin aviso. En una prueba de 5 min se perdió ~10 % del texto con `language: es` y ~4 % con `auto`. Con `--no-vad` (canciones) siempre va en secuencial.  
-`device`: `auto` (GPU de Apple si existe, si no CPU), `mps` o `cpu`. MPS es experimental en CTranslate2; si falla al abrir el modelo o al empezar, `stt` repite en CPU.
+`device`: `auto` (GPU de Apple o NVIDIA si existe, si no CPU), `mps`, `cuda` o `cpu`. MPS es experimental en CTranslate2 y CUDA necesita sus DLL en Windows; si la GPU falla al abrir el modelo o al empezar, `stt` repite en CPU.  
+`condition_on_previous_text`: `true` conserva la puntuación entre ventanas de 30 s; `false` si aparecen líneas repetidas en bucle. Sin VAD siempre va apagado.
 
 Editable también desde el menú (`stt` → opción 4). Los flags de CLI sobrescriben la sesión actual sin guardar.
