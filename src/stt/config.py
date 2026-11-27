@@ -45,6 +45,11 @@ class Config:
     # También: mps · cuda · cpu.
     device: str = "auto"
 
+    # Cada ventana de 30 s ve el texto anterior: conserva la puntuación.
+    # Solo con VAD; sin VAD (canciones) siempre va apagado. False si se ven
+    # líneas repetidas en bucle.
+    condition_on_previous_text: bool = True
+
 
 def load_config() -> Config:
 
@@ -70,6 +75,8 @@ def load_config() -> Config:
     data.setdefault("model_path", "")
 
     data.setdefault("device", "auto")
+
+    data.setdefault("condition_on_previous_text", True)
 
     data["output"] = Path(data["output"]).expanduser()
 

@@ -306,26 +306,48 @@ def transcribe(
     (peor con ``initial_prompt``, que en lotes se aplica a cada trozo).
     Con ``--no-vad`` (canciones) siempre es secuencial.
 
-    ``condition_on_previous_text`` va en False para evitar bucles donde
-    se repite la misma línea aunque el audio ya cambió.
+    Con ``language`` auto se detecta el idioma antes de transcribir, para
+    poder darle a Whisper el prompt de ese idioma: sin prompt casi no
+    puntúa (0 signos en 5 min de prueba en español, 55 con prompt).
+
+    ``condition_on_previous_text`` (True por defecto, con VAD) hace que cada
+    ventana de 30 s vea el texto anterior y conserve la puntuación. Sin VAD
+    (canciones) va en False: ahí sí produce bucles.
 
     En GPU (MPS es experimental; CUDA puede no tener sus DLL), si falla
     antes del primer segmento se repite todo en CPU. Un fallo a media
     transcripción sí se propaga.
     """
 
+    from faster_whisper import decode_audio
+
     local = _audited_model_dir(cfg)
 
-    language = None if cfg.language == "auto" else cfg.language
+    # Una sola decodificación: sirve para detectar el idioma y para transcribir.
+    samples = decode_audio(str(audio), sampling_rate=_SAMPLE_RATE)
 
-    prompt = _initial_prompt(cfg, language)
+    fixed_language = None if cfg.language == "auto" else cfg.language
 
     batch_size = int(getattr(cfg, "batch_size", 0) or 0)
 
     # Lotes solo si se piden y hay VAD; si no, secuencial (completo).
     use_batch = bool(cfg.vad_filter and batch_size > 0)
 
+    condition = bool(
+        cfg.vad_filter and getattr(cfg, "condition_on_previous_text", True)
+    )
+
     def start(model):
+
+        language = fixed_language
+
+        if language is None:
+
+            language, _, _ = model.detect_language(
+                audio=samples, vad_filter=cfg.vad_filter
+            )
+
+        prompt = _initial_prompt(cfg, language)
 
         if use_batch:
 
@@ -333,25 +355,19 @@ def transcribe(
 
             pipeline = BatchedInferencePipeline(model=model)
 
-            clip_timestamps = None
-
-            if minutes:
-
-                # Muestras a 16 kHz (formato que espera el pipeline por lotes).
-                end = int(float(minutes) * 60 * _SAMPLE_RATE)
-
-                clip_timestamps = [{"start": 0, "end": max(end, 1)}]
+            # Vista previa: se recorta el audio. Con clip_timestamps el
+            # pipeline no parte en trozos de 30 s y solo transcribe el primero.
+            clip = samples[: int(float(minutes) * 60 * _SAMPLE_RATE)] if minutes else samples
 
             return pipeline.transcribe(
-                str(audio),
+                clip,
                 language=language,
                 beam_size=cfg.beam_size,
                 best_of=1,
-                vad_filter=clip_timestamps is None,
+                vad_filter=True,
                 condition_on_previous_text=False,
                 initial_prompt=prompt,
                 batch_size=batch_size,
-                clip_timestamps=clip_timestamps,
                 without_timestamps=False,
             )
 
@@ -362,12 +378,12 @@ def transcribe(
             clip = f"0,{float(minutes) * 60:.3f}"
 
         return model.transcribe(
-            str(audio),
+            samples,
             language=language,
             beam_size=cfg.beam_size,
             best_of=1,
             vad_filter=cfg.vad_filter,
-            condition_on_previous_text=False,
+            condition_on_previous_text=condition,
             clip_timestamps=clip,
             initial_prompt=prompt,
         )
